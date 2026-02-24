@@ -1,0 +1,1017 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Módulo E/S Avanzado: Polling, Interrupciones y DMA</title>
+    
+    <!-- Librerías base (Para entorno 100% offline, descarga estos JS y enlázalos localmente) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    
+    <style>
+        /* Tipografía académica global */
+        * { font-family: 'Times New Roman', Times, serif !important; }
+
+        body { background-color: #ffffff; color: #1f2937; overflow-x: hidden; }
+        .shadow-soft { box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.01); }
+
+        /* Fondo del Simulador */
+        .system-grid {
+            background-color: #f8fafc;
+            background-image: 
+                linear-gradient(#e2e8f0 1px, transparent 1px),
+                linear-gradient(90deg, #e2e8f0 1px, transparent 1px);
+            background-size: 20px 20px;
+            border: 2px solid #cbd5e1;
+            position: relative;
+        }
+
+        /* Trazados SVG Dinámicos */
+        .wire-path { stroke-width: 5; fill: none; stroke-linecap: round; stroke-linejoin: round; transition: all 0.3s; }
+        .wire-idle { stroke: #cbd5e1; }
+        .wire-active-ctrl { stroke: #ef4444; filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.8)); stroke-dasharray: 10 10; animation: dash-fwd 0.8s linear infinite; }
+        .wire-active-data { stroke: #3b82f6; filter: drop-shadow(0 0 4px rgba(59, 130, 246, 0.8)); stroke-dasharray: 10 10; animation: dash-fwd 0.8s linear infinite; }
+        .wire-active-dma { stroke: #10b981; filter: drop-shadow(0 0 4px rgba(16, 185, 129, 0.8)); stroke-dasharray: 10 10; animation: dash-fwd 0.6s linear infinite; }
+        
+        @keyframes dash-fwd { to { stroke-dashoffset: -20; } }
+
+        /* Componentes interactivos */
+        .interactive-btn { transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); cursor: pointer; user-select: none; }
+        .interactive-btn:active { transform: scale(0.95); }
+        .interactive-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+        /* Estilos Drag and Drop (Cuestionario) */
+        .draggable-item { cursor: grab; transition: transform 0.2s, box-shadow 0.2s; user-select: none; z-index: 10; }
+        .draggable-item:active { cursor: grabbing; transform: scale(0.95); }
+        .draggable-item.dragging { opacity: 0.5; }
+        
+        .drop-zone { border: 2px dashed #94a3b8; transition: all 0.3s; min-height: 60px; }
+        .drop-zone.drag-over { border-color: #3b82f6; background-color: #eff6ff; transform: scale(1.02); }
+        .drop-zone.matched { border: 2px solid #22c55e; background-color: #dcfce7; }
+        .shake-error { animation: shake 0.4s cubic-bezier(.36,.07,.19,.97) both; border-color: #ef4444 !important; background-color: #fee2e2 !important; }
+        
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+
+        /* Estilos IA Chat */
+        .ai-chat-enter { transform: translateY(100%); opacity: 0; transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s ease-out; }
+        .ai-chat-enter-active { transform: translateY(0); opacity: 1; }
+
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f8fafc; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        /* Progress Bar */
+        .load-bar { transition: width 0.3s ease-in-out; }
+    </style>
+</head>
+<body class="h-screen flex flex-col bg-white overflow-hidden">
+
+    <!-- Pantalla de Inicio -->
+    <div id="welcome-screen" class="fixed inset-0 bg-slate-50/95 backdrop-blur-sm z-50 flex flex-col items-center justify-center p-6 transition-opacity duration-500">
+        <div class="max-w-md w-full bg-white rounded-2xl shadow-2xl border border-slate-200 p-8 text-center relative overflow-hidden">
+            <div class="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-purple-500 via-indigo-500 to-blue-600"></div>
+            
+            <h1 class="text-2xl font-bold text-slate-800 mb-2 uppercase tracking-wide mt-2">Práctica de Laboratorio</h1>
+            <h2 class="text-xl font-bold text-indigo-700 mb-6">Polling, Interrupciones y DMA</h2>
+            
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 mb-6 relative z-10">
+                <label for="student-name" class="block text-left text-sm font-bold text-slate-700 mb-2">Ingrese su nombre completo:</label>
+                <input type="text" id="student-name" class="w-full px-4 py-3 rounded-lg border border-slate-300 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all text-slate-800 font-bold" placeholder="Ej. Alejandro Vargas">
+                <p id="name-error" class="text-red-500 text-xs text-left mt-2 hidden font-bold">⚠️ Requerido para la certificación.</p>
+            </div>
+
+            <button type="button" id="btn-enter" class="w-full py-3 bg-gradient-to-r from-indigo-600 to-blue-700 hover:from-indigo-500 hover:to-blue-600 text-white font-bold rounded-xl shadow-md transition-all hover:-translate-y-0.5 mb-6 text-lg relative z-10">
+                Iniciar Laboratorio de E/S
+            </button>
+
+            <div class="border-t border-slate-200 pt-5 mt-2">
+                <p class="text-xs text-slate-500 uppercase tracking-widest font-bold mb-1">Autoría y Diseño Pedagógico:</p>
+                <p class="text-md text-slate-800 font-bold">Aslin Gonzalo Botello Plata</p>
+                <p class="text-xs text-slate-500 mt-1">Universidad de La Guajira</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Encabezado -->
+    <header class="bg-white border-b border-slate-200 shadow-sm p-4 flex justify-between items-center z-20 relative min-h-[80px]">
+        <div class="flex flex-col">
+            <h1 class="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-800 to-blue-700 uppercase tracking-wide drop-shadow-sm">
+                Transferencia de Datos de E/S
+            </h1>
+            <p class="text-slate-500 text-sm italic font-semibold">Análisis comparativo: Sondeo, IRQ y Acceso Directo a Memoria</p>
+        </div>
+        <div class="flex items-center gap-6">
+            <div id="student-badge" class="hidden flex-col text-right">
+                <span class="text-xs text-slate-500 uppercase font-bold tracking-wider">Estudiante</span>
+                <span class="text-sm font-bold text-indigo-700" id="display-name"></span>
+            </div>
+            <button type="button" id="btnNextAction" class="px-6 py-2.5 bg-gradient-to-r from-slate-700 to-slate-900 hover:from-slate-600 hover:to-slate-800 text-white font-bold shadow-md hover:-translate-y-0.5 transition-all duration-300 rounded-xl flex items-center gap-2">
+                <span id="btnNextActionText">Ir a la Evaluación Interactiva</span>
+                <svg id="btnNextActionIcon" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+            </button>
+        </div>
+    </header>
+
+    <!-- Área Principal -->
+    <main class="flex-1 overflow-hidden relative bg-white">
+        
+        <!-- VISTA DEL SIMULADOR -->
+        <div id="sim-view" class="absolute inset-0 flex flex-col xl:flex-row p-6 gap-6 overflow-y-auto transition-opacity duration-500">
+            
+            <!-- Columna Izquierda: Arquitectura -->
+            <div class="flex-1 flex flex-col gap-4">
+                <div class="bg-white rounded-2xl shadow-soft border border-slate-200 p-4 flex flex-col flex-1 relative min-h-[500px]">
+                    <div class="absolute -top-3.5 left-6 bg-gradient-to-r from-slate-700 to-slate-600 text-white px-4 py-1 rounded-full font-bold text-xs uppercase tracking-wider shadow-sm">
+                        Plataforma de Hardware
+                    </div>
+
+                    <p class="text-sm text-gray-600 mb-2 mt-2">
+                        Compara cómo el sistema mueve un bloque de datos desde el <strong>Disco Duro</strong> hacia la <strong>RAM</strong> usando tres técnicas diferentes. Completa las 3 misiones para habilitar la evaluación.
+                    </p>
+
+                    <!-- Panel de Control de Simulación -->
+                    <div class="flex gap-4 mb-4 z-10">
+                        <button id="btn-run-polling" class="interactive-btn flex-1 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 py-2 rounded-lg font-bold text-sm shadow-sm flex flex-col items-center">
+                            <span class="uppercase tracking-widest text-[0.65rem] text-amber-700">Técnica 1</span>
+                            Sondeo (Polling)
+                        </button>
+                        <button id="btn-run-interrupt" class="interactive-btn flex-1 bg-purple-100 hover:bg-purple-200 text-purple-900 border border-purple-300 py-2 rounded-lg font-bold text-sm shadow-sm flex flex-col items-center">
+                            <span class="uppercase tracking-widest text-[0.65rem] text-purple-700">Técnica 2</span>
+                            Interrupciones (INT)
+                        </button>
+                        <button id="btn-run-dma" class="interactive-btn flex-1 bg-emerald-100 hover:bg-emerald-200 text-emerald-900 border border-emerald-300 py-2 rounded-lg font-bold text-sm shadow-sm flex flex-col items-center">
+                            <span class="uppercase tracking-widest text-[0.65rem] text-emerald-700">Técnica 3</span>
+                            Acceso Directo (DMA)
+                        </button>
+                    </div>
+
+                    <!-- Lienzo Interactivo -->
+                    <div class="system-grid flex-1 rounded-xl p-4 relative overflow-hidden flex flex-col justify-around" id="system-container">
+                        
+                        <!-- SVG para los cables (Ruteo Dinámico) -->
+                        <svg class="absolute inset-0 w-full h-full pointer-events-none overflow-visible" id="system-routing">
+                            <!-- Bus Sistema Principal -->
+                            <path class="wire-path wire-idle" id="w-sys-bus" />
+                            <path class="wire-path wire-idle" id="w-cpu-bus" />
+                            <path class="wire-path wire-idle" id="w-ram-bus" />
+                            <path class="wire-path wire-idle" id="w-io-bus" />
+                            <path class="wire-path wire-idle" id="w-dma-bus" />
+                            
+                            <!-- Control Específico -->
+                            <path class="wire-path wire-idle" id="w-irq" style="stroke: #a855f7; stroke-dasharray: 4 4;" />
+                            <path class="wire-path wire-idle" id="w-dma-req" style="stroke: #10b981; stroke-dasharray: 4 4;" />
+                        </svg>
+
+                        <!-- Fila Superior: CPU y RAM -->
+                        <div class="flex justify-around w-full z-10">
+                            <!-- CPU -->
+                            <div class="w-48 bg-slate-100 border-4 border-slate-400 rounded-xl p-3 shadow-lg relative flex flex-col items-center" id="cpu-node">
+                                <div class="absolute -top-3 bg-slate-700 text-white px-3 py-0.5 rounded font-bold uppercase tracking-widest text-[0.65rem]">Procesador (CPU)</div>
+                                <div class="w-full mt-2 bg-white rounded border border-slate-300 p-2 text-center">
+                                    <div class="text-[0.6rem] font-bold text-slate-500 uppercase mb-1">Estado del CPU</div>
+                                    <div id="cpu-status-text" class="font-bold text-sm text-blue-700 h-10 flex items-center justify-center">Ocioso</div>
+                                    
+                                    <!-- CPU Load Bar -->
+                                    <div class="w-full bg-slate-200 h-3 rounded-full mt-2 overflow-hidden border border-slate-300">
+                                        <div id="cpu-load-bar" class="bg-blue-500 h-full load-bar" style="width: 0%;"></div>
+                                    </div>
+                                    <div class="text-[0.6rem] text-slate-500 font-bold mt-1 text-right w-full">Uso: <span id="cpu-load-txt">0%</span></div>
+                                </div>
+                            </div>
+
+                            <!-- Memoria RAM -->
+                            <div class="w-48 bg-emerald-50 border-4 border-emerald-400 rounded-xl p-3 shadow-lg relative flex flex-col items-center" id="ram-node">
+                                <div class="absolute -top-3 bg-emerald-700 text-white px-3 py-0.5 rounded font-bold uppercase tracking-widest text-[0.65rem]">Memoria (RAM)</div>
+                                <div class="w-full mt-2 bg-white rounded border border-emerald-200 p-2">
+                                    <div class="text-[0.6rem] font-bold text-emerald-700 uppercase mb-1 text-center">Datos Recibidos</div>
+                                    <div class="grid grid-cols-4 gap-1 h-12" id="ram-blocks">
+                                        <div class="border border-emerald-200 rounded bg-slate-50"></div>
+                                        <div class="border border-emerald-200 rounded bg-slate-50"></div>
+                                        <div class="border border-emerald-200 rounded bg-slate-50"></div>
+                                        <div class="border border-emerald-200 rounded bg-slate-50"></div>
+                                    </div>
+                                    <div class="text-[0.6rem] text-center text-slate-500 font-bold mt-1" id="ram-status-txt">Bloques: 0/4</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Fila Inferior: Disco y DMA -->
+                        <div class="flex justify-around w-full z-10 mt-8">
+                            <!-- Disco (Controlador I/O) -->
+                            <div class="w-48 bg-orange-50 border-4 border-orange-400 rounded-xl p-3 shadow-lg relative flex flex-col items-center" id="io-node">
+                                <div class="absolute -top-3 bg-orange-700 text-white px-3 py-0.5 rounded font-bold uppercase tracking-widest text-[0.65rem]">Disco / Periférico</div>
+                                <div class="w-full mt-2 bg-white rounded border border-orange-200 p-2 text-center">
+                                    <div class="text-[0.6rem] font-bold text-orange-700 uppercase mb-1">Reg. de Estado</div>
+                                    <div id="io-status-flag" class="font-mono font-bold text-sm bg-slate-100 border rounded py-1 mb-2">READY = 0</div>
+                                    
+                                    <div class="text-[0.6rem] font-bold text-orange-700 uppercase mb-1">Cola de Datos</div>
+                                    <div class="grid grid-cols-4 gap-1 h-6" id="disk-blocks">
+                                        <div class="bg-orange-500 rounded border border-orange-600 shadow-sm opacity-100 transition-all"></div>
+                                        <div class="bg-orange-500 rounded border border-orange-600 shadow-sm opacity-100 transition-all"></div>
+                                        <div class="bg-orange-500 rounded border border-orange-600 shadow-sm opacity-100 transition-all"></div>
+                                        <div class="bg-orange-500 rounded border border-orange-600 shadow-sm opacity-100 transition-all"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Controlador DMA -->
+                            <div class="w-48 bg-teal-50 border-4 border-teal-500 rounded-xl p-3 shadow-lg relative flex flex-col items-center" id="dma-node">
+                                <div class="absolute -top-3 bg-teal-700 text-white px-3 py-0.5 rounded font-bold uppercase tracking-widest text-[0.65rem]">Controlador DMA</div>
+                                <div class="w-full mt-2 bg-white rounded border border-teal-200 p-2 text-center">
+                                    <div class="text-[0.6rem] font-bold text-teal-800 uppercase mb-1">Estado de Transferencia</div>
+                                    <div id="dma-status-text" class="font-bold text-sm text-slate-500 mb-2">Inactivo</div>
+                                    
+                                    <div class="flex justify-between text-[0.65rem] border-t border-slate-100 pt-1 mt-1">
+                                        <span class="font-bold text-slate-600">Bus Master:</span>
+                                        <span id="dma-master-flag" class="font-bold text-red-500">NO</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </div>
+
+            <!-- Columna Derecha: Análisis y Misiones -->
+            <div class="w-full xl:w-[350px] flex flex-col gap-4">
+                
+                <!-- Panel de Misiones -->
+                <div class="bg-white rounded-2xl shadow-soft border border-slate-200 p-5 flex flex-col">
+                    <h3 class="font-bold text-slate-800 uppercase tracking-wide border-b border-slate-100 pb-2 mb-3 text-sm flex items-center gap-2">
+                        <svg class="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path></svg>
+                        Misiones Prácticas
+                    </h3>
+                    <div class="flex flex-col gap-2">
+                        <div id="mission-poll" class="flex items-center gap-3 p-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 font-bold transition-all">
+                            <div class="w-6 h-6 rounded-full bg-white flex items-center justify-center border border-amber-300 flex-shrink-0">1</div>
+                            <span>Ejecutar Sondeo (Polling)</span>
+                        </div>
+                        <div id="mission-int" class="flex items-center gap-3 p-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 font-bold transition-all">
+                            <div class="w-6 h-6 rounded-full bg-white flex items-center justify-center border border-amber-300 flex-shrink-0">2</div>
+                            <span>Ejecutar Interrupciones</span>
+                        </div>
+                        <div id="mission-dma" class="flex items-center gap-3 p-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800 font-bold transition-all">
+                            <div class="w-6 h-6 rounded-full bg-white flex items-center justify-center border border-amber-300 flex-shrink-0">3</div>
+                            <span>Ejecutar DMA (Direct Memory Access)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Panel de Log del Sistema -->
+                <div class="bg-gradient-to-br from-slate-100 to-indigo-50 rounded-2xl shadow-soft border border-indigo-200 p-5 flex-1 flex flex-col relative overflow-hidden">
+                    <h2 class="text-sm font-bold text-indigo-900 uppercase mb-3 border-b border-indigo-200 pb-2 relative z-10">
+                        Log del Sistema
+                    </h2>
+                    
+                    <div id="log-text" class="text-slate-800 text-[0.8rem] leading-relaxed overflow-y-auto relative z-10 bg-white/90 p-4 rounded-xl shadow-inner border border-white h-full flex flex-col gap-2 font-mono">
+                        <span class="text-slate-500">Sistema Iniciado...</span>
+                        <span class="text-slate-500">Esperando ejecución de técnica.</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- VISTA DE EVALUACIÓN (JUEGO DRAG & DROP OFFLINE) -->
+        <div id="quiz-view" class="absolute inset-0 flex-col p-6 gap-6 hidden transition-opacity duration-500 bg-slate-50/95 backdrop-blur-md z-30 overflow-y-auto">
+            
+            <div class="max-w-6xl w-full mx-auto bg-white rounded-2xl shadow-2xl border border-slate-300 p-8 my-auto">
+                
+                <div class="flex justify-between items-end mb-6 border-b border-gray-200 pb-4">
+                    <div>
+                        <h2 class="text-2xl font-bold text-slate-800 uppercase tracking-wide">Evaluación de Asimilación</h2>
+                        <p class="text-gray-600 mt-1">Arrastra los conceptos de la izquierda hacia su definición correcta en la derecha.</p>
+                    </div>
+                    <div class="flex gap-6 text-right">
+                        <div>
+                            <div class="text-sm font-bold text-gray-500 uppercase tracking-widest">Errores</div>
+                            <div class="text-3xl font-bold text-red-500" id="error-score">0 / 5</div>
+                        </div>
+                        <div>
+                            <div class="text-sm font-bold text-gray-500 uppercase tracking-widest">Aciertos</div>
+                            <div class="text-3xl font-bold text-emerald-600" id="match-score">0 / 10</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="quiz-playground" class="flex flex-col md:flex-row gap-8">
+                    <!-- Elementos Arrastrables -->
+                    <div class="w-full md:w-1/3 flex flex-col gap-2 overflow-y-auto pr-2" id="draggables-container" style="max-height: 55vh;"></div>
+                    <!-- Zonas de Destino -->
+                    <div class="w-full md:w-2/3 flex flex-col gap-3 overflow-y-auto pr-2" id="dropzones-container" style="max-height: 55vh;"></div>
+                </div>
+
+                <!-- Pantalla Victoria / Derrota (Oculta por defecto) -->
+                <div id="quiz-victory" class="hidden"></div>
+
+            </div>
+        </div>
+
+        <!-- Tutor Local Interactivo (Chatbot Autónomo Offline) -->
+        <div class="fixed bottom-6 right-6 z-50 flex flex-col items-end">
+            <!-- Ventana de Chat -->
+            <div id="ai-chat-window" class="ai-chat-enter hidden flex-col w-80 h-96 bg-white border border-slate-300 shadow-2xl rounded-2xl mb-4 overflow-hidden font-sans">
+                <div class="bg-gradient-to-r from-slate-700 to-slate-900 text-white p-3 flex justify-between items-center shadow-md z-10">
+                    <div class="flex items-center gap-2 font-bold">
+                        <span class="text-xl">🤖</span> Asistente Local
+                    </div>
+                    <button id="btn-close-chat" class="text-slate-300 hover:text-white transition-colors">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                </div>
+                <div id="chat-messages" class="flex-1 p-4 overflow-y-auto bg-slate-50 flex flex-col gap-3 text-sm">
+                    <div class="bg-slate-200 text-slate-800 p-3 rounded-lg rounded-tl-none self-start shadow-sm border border-slate-300">
+                        ¡Hola! Soy el asistente integrado (Offline). Pregúntame sobre DMA, Polling, Interrupciones o el uso del CPU.
+                    </div>
+                </div>
+                <div class="p-3 bg-white border-t border-gray-200 flex gap-2 items-center">
+                    <input type="text" id="chat-input" class="flex-1 bg-gray-50 border border-gray-300 rounded-full px-4 py-2 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-all text-sm" placeholder="Escribe tu duda...">
+                    <button id="btn-send-chat" class="w-9 h-9 bg-slate-700 hover:bg-slate-800 text-white rounded-full flex items-center justify-center shadow-md transition-colors disabled:opacity-50">
+                        <svg class="w-4 h-4 ml-[-2px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"></path></svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Botón Flotante -->
+            <button id="btn-open-chat" class="bg-slate-800 hover:bg-slate-900 text-white rounded-full p-4 shadow-xl hover:shadow-2xl transition-all hover:-translate-y-1 group flex items-center justify-center gap-2 border-2 border-slate-500 font-sans">
+                <span class="text-2xl group-hover:scale-110 transition-transform">🤖</span>
+                <span class="font-bold hidden md:block pr-2">Asistente</span>
+            </button>
+        </div>
+
+    </main>
+
+    <script>
+        // --- ESTADO Y DATOS DE LA SIMULACIÓN ---
+        const simState = {
+            studentName: '',
+            startTime: null,
+            interactions: 0,
+            isRunning: false,
+            missions: { poll: false, int: false, dma: false },
+            score: 0,
+            errors: 0
+        };
+
+        // 10 Conceptos de Evaluación 
+        const matchData = [
+            { id: 'polling', term: 'Sondeo (Polling)', desc: 'Técnica donde el CPU desperdicia tiempo preguntando continuamente al periférico si ya terminó su tarea.' },
+            { id: 'int', term: 'Interrupción (INT)', desc: 'Señal asíncrona enviada por un dispositivo al CPU para avisar que necesita atención, evitando el sondeo constante.' },
+            { id: 'dma', term: 'Acceso Directo a Memoria', desc: 'Hardware que transfiere datos entre periféricos y RAM sin que el procesador tenga que intervenir.' },
+            { id: 'master', term: 'Bus Mastering', desc: 'Capacidad del controlador DMA de tomar el control total de los buses del sistema temporalmente.' },
+            { id: 'robo', term: 'Robo de Ciclos', desc: 'Técnica donde el DMA toma el control del bus por un ciclo de reloj mientras el CPU no lo está usando.' },
+            { id: 'isr', term: 'Rutina ISR', desc: 'Interrupt Service Routine. Código especial que ejecuta el CPU cuando atiende una interrupción.' },
+            { id: 'overhead', term: 'Sobrecarga (Overhead)', desc: 'Tiempo y recursos extra de CPU desperdiciados en tareas administrativas en lugar de procesamiento útil.' },
+            { id: 'irq', term: 'Línea IRQ', desc: 'Canal físico de hardware utilizado por los dispositivos para enviar señales de interrupción al procesador.' },
+            { id: 'buffer', term: 'Búfer de Datos', desc: 'Memoria temporal en el controlador del disco donde se almacenan los bloques antes de enviarlos a la RAM.' },
+            { id: 'context', term: 'Cambio de Contexto', desc: 'Proceso donde el CPU guarda su estado actual antes de saltar a atender una interrupción.' }
+        ];
+
+        let matchedCount = 0;
+
+        // --- DOM Elements ---
+        const els = {
+            welcomeScreen: document.getElementById('welcome-screen'),
+            inputName: document.getElementById('student-name'),
+            nameError: document.getElementById('name-error'),
+            btnEnter: document.getElementById('btn-enter'),
+            displayName: document.getElementById('display-name'),
+            badge: document.getElementById('student-badge'),
+
+            simView: document.getElementById('sim-view'),
+            quizView: document.getElementById('quiz-view'),
+            btnNext: document.getElementById('btnNextAction'),
+
+            btnPoll: document.getElementById('btn-run-polling'),
+            btnInt: document.getElementById('btn-run-interrupt'),
+            btnDma: document.getElementById('btn-run-dma'),
+
+            cpuStatusTxt: document.getElementById('cpu-status-text'),
+            cpuLoadBar: document.getElementById('cpu-load-bar'),
+            cpuLoadTxt: document.getElementById('cpu-load-txt'),
+            
+            ioStatusFlag: document.getElementById('io-status-flag'),
+            diskBlocks: document.getElementById('disk-blocks').children,
+            ramBlocks: document.getElementById('ram-blocks').children,
+            ramStatusTxt: document.getElementById('ram-status-txt'),
+            
+            dmaStatusTxt: document.getElementById('dma-status-text'),
+            dmaMasterFlag: document.getElementById('dma-master-flag'),
+
+            logText: document.getElementById('log-text'),
+            
+            missionPoll: document.getElementById('mission-poll'),
+            missionInt: document.getElementById('mission-int'),
+            missionDma: document.getElementById('mission-dma'),
+
+            quizPlayground: document.getElementById('quiz-playground'),
+            dragContainer: document.getElementById('draggables-container'),
+            dropContainer: document.getElementById('dropzones-container'),
+            scoreDisplay: document.getElementById('match-score'),
+            errorDisplay: document.getElementById('error-score'),
+            quizVictory: document.getElementById('quiz-victory'),
+            
+            chatWindow: document.getElementById('ai-chat-window'),
+            openChatBtn: document.getElementById('btn-open-chat'),
+            closeChatBtn: document.getElementById('btn-close-chat'),
+            chatMessages: document.getElementById('chat-messages'),
+            chatInput: document.getElementById('chat-input'),
+            btnSendChat: document.getElementById('btn-send-chat')
+        };
+
+        // --- RUTEO DINÁMICO SVG ---
+        function drawWires() {
+            const svg = document.getElementById('system-routing');
+            if (!svg || svg.offsetParent === null) return; 
+
+            const svgRect = svg.getBoundingClientRect();
+            const getPt = (elId, pos) => {
+                const el = document.getElementById(elId);
+                if(!el) return {x:0, y:0};
+                const r = el.getBoundingClientRect();
+                let x = 0, y = 0;
+                if(pos === 'right') { x = r.right; y = r.top + r.height/2; }
+                if(pos === 'left') { x = r.left; y = r.top + r.height/2; }
+                if(pos === 'bottom') { x = r.left + r.width/2; y = r.bottom; }
+                if(pos === 'top') { x = r.left + r.width/2; y = r.top; }
+                if(pos === 'center') { x = r.left + r.width/2; y = r.top + r.height/2; }
+                return { x: x - svgRect.left, y: y - svgRect.top };
+            };
+
+            const pCpuB = getPt('cpu-node', 'bottom');
+            const pRamB = getPt('ram-node', 'bottom');
+            const pIoT = getPt('io-node', 'top');
+            const pDmaT = getPt('dma-node', 'top');
+            
+            const setPath = (id, dStr) => { const p = document.getElementById(id); if(p) p.setAttribute('d', dStr); };
+
+            // Main Bus Line (Central Horizontal)
+            const busY = pCpuB.y + 40;
+            setPath('w-sys-bus', `M 50 ${busY} L ${svgRect.width - 50} ${busY}`);
+            
+            // Connectors to Main Bus
+            setPath('w-cpu-bus', `M ${pCpuB.x} ${pCpuB.y} L ${pCpuB.x} ${busY}`);
+            setPath('w-ram-bus', `M ${pRamB.x} ${pRamB.y} L ${pRamB.x} ${busY}`);
+            setPath('w-io-bus', `M ${pIoT.x} ${pIoT.y} L ${pIoT.x} ${busY}`);
+            setPath('w-dma-bus', `M ${pDmaT.x} ${pDmaT.y} L ${pDmaT.x} ${busY}`);
+
+            // Specific Control Lines
+            const pCpuL = getPt('cpu-node', 'left');
+            const pIoL = getPt('io-node', 'left');
+            const pDmaL = getPt('dma-node', 'left');
+
+            // IRQ Line (Disco to CPU)
+            setPath('w-irq', `M ${pIoL.x} ${pIoL.y} L ${pIoL.x - 20} ${pIoL.y} L ${pIoL.x - 20} ${pCpuL.y} L ${pCpuL.x} ${pCpuL.y}`);
+            
+            // DMA Req Line (Disco to DMA)
+            setPath('w-dma-req', `M ${pIoL.x} ${pIoL.y + 20} L ${pIoL.x - 40} ${pIoL.y + 20} L ${pIoL.x - 40} ${pDmaL.y} L ${pDmaL.x} ${pDmaL.y}`);
+        }
+
+        window.addEventListener('resize', drawWires);
+
+        // --- SISTEMA DE LOGS ---
+        function addLog(msg, type = 'normal') {
+            const span = document.createElement('span');
+            if(type === 'error') span.className = 'text-red-600 font-bold';
+            else if(type === 'success') span.className = 'text-emerald-600 font-bold';
+            else if(type === 'warning') span.className = 'text-amber-600 font-bold';
+            else span.className = 'text-slate-600';
+            
+            const time = new Date().toLocaleTimeString('es-ES', {hour12: false, hour: '2-digit', minute:'2-digit', second:'2-digit'});
+            span.innerHTML = `[${time}] ${msg}`;
+            els.logText.appendChild(span);
+            els.logText.scrollTop = els.logText.scrollHeight;
+        }
+
+        // --- RESET VISUAL ---
+        function resetSimulationUI() {
+            // Limpiar RAM y Disco
+            Array.from(els.diskBlocks).forEach(b => { b.className = 'bg-orange-500 rounded border border-orange-600 shadow-sm opacity-100 transition-all'; });
+            Array.from(els.ramBlocks).forEach(b => { b.className = 'border border-emerald-200 rounded bg-slate-50 transition-all'; });
+            els.ramStatusTxt.innerText = "Bloques: 0/4";
+            
+            // Reset CPU
+            els.cpuStatusTxt.innerText = "Ocioso";
+            els.cpuStatusTxt.className = "font-bold text-sm text-blue-700 h-10 flex items-center justify-center";
+            els.cpuLoadBar.style.width = '0%';
+            els.cpuLoadBar.className = "bg-blue-500 h-full load-bar";
+            els.cpuLoadTxt.innerText = "0%";
+            
+            // Reset I/O & DMA
+            els.ioStatusFlag.innerText = "READY = 0";
+            els.ioStatusFlag.className = "font-mono font-bold text-sm bg-slate-100 border rounded py-1 mb-2 text-slate-500";
+            els.dmaStatusTxt.innerText = "Inactivo";
+            els.dmaMasterFlag.innerText = "NO";
+            els.dmaMasterFlag.className = "font-bold text-red-500";
+
+            // Reset Buses
+            document.querySelectorAll('.wire-path').forEach(w => w.classList.replace(w.classList[1], 'wire-idle'));
+            document.getElementById('w-irq').style.stroke = "#a855f7";
+            document.getElementById('w-dma-req').style.stroke = "#10b981";
+        }
+
+        function toggleButtons(disabled) {
+            simState.isRunning = disabled;
+            els.btnPoll.disabled = disabled;
+            els.btnInt.disabled = disabled;
+            els.btnDma.disabled = disabled;
+        }
+
+        // --- ANIMADOR DE RUTAS ---
+        function setWire(id, stateClass) {
+            const wire = document.getElementById(id);
+            if(wire) {
+                // Quita todas las clases activas previas
+                wire.classList.remove('wire-idle', 'wire-active-ctrl', 'wire-active-data', 'wire-active-dma');
+                wire.classList.add(stateClass);
+            }
+        }
+
+        // --- 1. SIMULACIÓN POLLING ---
+        async function runPolling() {
+            toggleButtons(true);
+            resetSimulationUI();
+            els.logText.innerHTML = '';
+            addLog("Iniciando técnica: SONDEO (POLLING)", "warning");
+            
+            els.cpuStatusTxt.innerText = "Consultando IO...";
+            els.cpuLoadBar.style.width = '100%';
+            els.cpuLoadBar.className = "bg-red-500 h-full load-bar";
+            els.cpuLoadTxt.innerText = "100% (Desperdicio)";
+
+            for(let i=0; i<4; i++) {
+                // Polling loop
+                for(let j=0; j<2; j++) {
+                    setWire('w-cpu-bus', 'wire-active-ctrl');
+                    setWire('w-sys-bus', 'wire-active-ctrl');
+                    setWire('w-io-bus', 'wire-active-ctrl');
+                    addLog(`CPU: ¿Disco listo? -> NO`);
+                    await new Promise(r => setTimeout(r, 600));
+                }
+
+                // Data ready
+                els.ioStatusFlag.innerText = "READY = 1";
+                els.ioStatusFlag.className = "font-mono font-bold text-sm bg-amber-100 border border-amber-300 rounded py-1 mb-2 text-amber-700";
+                addLog(`CPU: ¿Disco listo? -> SÍ`);
+                
+                // Transfer data
+                setWire('w-cpu-bus', 'wire-active-data');
+                setWire('w-sys-bus', 'wire-active-data');
+                setWire('w-io-bus', 'wire-active-data');
+                setWire('w-ram-bus', 'wire-active-data');
+                
+                els.diskBlocks[i].classList.replace('opacity-100', 'opacity-20');
+                els.ramBlocks[i].classList.replace('bg-slate-50', 'bg-emerald-500');
+                els.ramBlocks[i].classList.replace('border-emerald-200', 'border-emerald-700');
+                els.ramStatusTxt.innerText = `Bloques: ${i+1}/4`;
+                addLog(`CPU transfiere Bloque ${i+1} a RAM.`, "success");
+                
+                await new Promise(r => setTimeout(r, 800));
+                els.ioStatusFlag.innerText = "READY = 0";
+                els.ioStatusFlag.className = "font-mono font-bold text-sm bg-slate-100 border rounded py-1 mb-2 text-slate-500";
+            }
+
+            addLog("Transferencia por Polling completada.", "warning");
+            addLog("NOTA: CPU bloqueado al 100% durante el proceso.", "error");
+            
+            if(!simState.missions.poll) {
+                simState.missions.poll = true;
+                els.missionPoll.classList.replace('bg-amber-50', 'bg-emerald-100');
+                els.missionPoll.classList.replace('border-amber-200', 'border-emerald-300');
+                els.missionPoll.classList.replace('text-amber-800', 'text-emerald-800');
+                els.missionPoll.querySelector('div').innerText = '✓';
+                checkMissions();
+            }
+            toggleButtons(false);
+            setWire('w-cpu-bus', 'wire-idle'); setWire('w-sys-bus', 'wire-idle'); setWire('w-io-bus', 'wire-idle'); setWire('w-ram-bus', 'wire-idle');
+        }
+
+        // --- 2. SIMULACIÓN INTERRUPCIONES ---
+        async function runInterrupts() {
+            toggleButtons(true);
+            resetSimulationUI();
+            els.logText.innerHTML = '';
+            addLog("Iniciando técnica: INTERRUPCIONES (IRQ)", "warning");
+
+            for(let i=0; i<4; i++) {
+                // CPU doing useful work
+                els.cpuStatusTxt.innerText = "Trabajo Útil...";
+                els.cpuLoadBar.style.width = '30%';
+                els.cpuLoadBar.className = "bg-emerald-500 h-full load-bar";
+                els.cpuLoadTxt.innerText = "30%";
+                setWire('w-cpu-bus', 'wire-idle'); setWire('w-sys-bus', 'wire-idle'); setWire('w-io-bus', 'wire-idle'); setWire('w-ram-bus', 'wire-idle');
+                
+                await new Promise(r => setTimeout(r, 1200));
+
+                // Interrupt triggers
+                els.ioStatusFlag.innerText = "INT ENVIADA";
+                els.ioStatusFlag.className = "font-mono font-bold text-sm bg-purple-100 border border-purple-300 rounded py-1 mb-2 text-purple-700";
+                
+                // Animate IRQ wire
+                document.getElementById('w-irq').style.stroke = "#a855f7";
+                document.getElementById('w-irq').style.filter = "drop-shadow(0 0 5px #a855f7)";
+                document.getElementById('w-irq').style.strokeDasharray = "10 10";
+                document.getElementById('w-irq').style.animation = "dash-fwd 0.5s linear infinite";
+
+                addLog(`Disco envía señal IRQ al CPU.`);
+                
+                await new Promise(r => setTimeout(r, 600));
+                
+                // CPU handles interrupt
+                els.cpuStatusTxt.innerText = "Pausado. Ejecutando ISR...";
+                els.cpuLoadBar.style.width = '80%';
+                els.cpuLoadBar.className = "bg-purple-500 h-full load-bar";
+                els.cpuLoadTxt.innerText = "80% (Sobrecarga ISR)";
+                document.getElementById('w-irq').style.animation = "none";
+                document.getElementById('w-irq').style.filter = "none";
+
+                // Transfer Data
+                setWire('w-cpu-bus', 'wire-active-data');
+                setWire('w-sys-bus', 'wire-active-data');
+                setWire('w-io-bus', 'wire-active-data');
+                setWire('w-ram-bus', 'wire-active-data');
+
+                els.diskBlocks[i].classList.replace('opacity-100', 'opacity-20');
+                els.ramBlocks[i].classList.replace('bg-slate-50', 'bg-emerald-500');
+                els.ramBlocks[i].classList.replace('border-emerald-200', 'border-emerald-700');
+                els.ramStatusTxt.innerText = `Bloques: ${i+1}/4`;
+                addLog(`CPU atiende ISR y transfiere Bloque ${i+1}.`, "success");
+
+                await new Promise(r => setTimeout(r, 800));
+                els.ioStatusFlag.innerText = "READY = 0";
+                els.ioStatusFlag.className = "font-mono font-bold text-sm bg-slate-100 border rounded py-1 mb-2 text-slate-500";
+            }
+
+            addLog("Transferencia por Interrupciones completada.", "warning");
+            addLog("NOTA: Mejor eficiencia que Polling, pero el CPU sigue moviendo los datos.", "normal");
+
+            if(!simState.missions.int) {
+                simState.missions.int = true;
+                els.missionInt.classList.replace('bg-amber-50', 'bg-emerald-100');
+                els.missionInt.classList.replace('border-amber-200', 'border-emerald-300');
+                els.missionInt.classList.replace('text-amber-800', 'text-emerald-800');
+                els.missionInt.querySelector('div').innerText = '✓';
+                checkMissions();
+            }
+            toggleButtons(false);
+            setWire('w-cpu-bus', 'wire-idle'); setWire('w-sys-bus', 'wire-idle'); setWire('w-io-bus', 'wire-idle'); setWire('w-ram-bus', 'wire-idle');
+        }
+
+        // --- 3. SIMULACIÓN DMA ---
+        async function runDMA() {
+            toggleButtons(true);
+            resetSimulationUI();
+            els.logText.innerHTML = '';
+            addLog("Iniciando técnica: ACCESO DIRECTO A MEMORIA (DMA)", "warning");
+
+            // Setup
+            setWire('w-cpu-bus', 'wire-active-ctrl');
+            setWire('w-sys-bus', 'wire-active-ctrl');
+            setWire('w-dma-bus', 'wire-active-ctrl');
+            addLog(`CPU configura al DMA: "Mueve 4 bloques a la RAM".`);
+            els.cpuStatusTxt.innerText = "Configurando DMA...";
+            await new Promise(r => setTimeout(r, 1000));
+
+            setWire('w-cpu-bus', 'wire-idle');
+            setWire('w-sys-bus', 'wire-idle');
+            setWire('w-dma-bus', 'wire-idle');
+
+            // CPU goes back to work entirely
+            els.cpuStatusTxt.innerText = "Trabajo Útil (Libre)";
+            els.cpuLoadBar.style.width = '10%';
+            els.cpuLoadBar.className = "bg-emerald-500 h-full load-bar";
+            els.cpuLoadTxt.innerText = "10%";
+
+            els.dmaStatusTxt.innerText = "Activo (Transfiriendo)";
+            els.dmaStatusTxt.className = "font-bold text-sm text-emerald-600 mb-2";
+            els.dmaMasterFlag.innerText = "SÍ";
+            els.dmaMasterFlag.className = "font-bold text-emerald-600";
+
+            for(let i=0; i<4; i++) {
+                // DMA Req
+                document.getElementById('w-dma-req').style.filter = "drop-shadow(0 0 5px #10b981)";
+                document.getElementById('w-dma-req').style.strokeDasharray = "10 10";
+                document.getElementById('w-dma-req').style.animation = "dash-fwd 0.5s linear infinite";
+                
+                setWire('w-dma-bus', 'wire-active-dma');
+                setWire('w-sys-bus', 'wire-active-dma');
+                setWire('w-io-bus', 'wire-active-dma');
+                setWire('w-ram-bus', 'wire-active-dma');
+
+                els.diskBlocks[i].classList.replace('opacity-100', 'opacity-20');
+                els.ramBlocks[i].classList.replace('bg-slate-50', 'bg-emerald-500');
+                els.ramBlocks[i].classList.replace('border-emerald-200', 'border-emerald-700');
+                els.ramStatusTxt.innerText = `Bloques: ${i+1}/4`;
+                addLog(`DMA transfiere Bloque ${i+1} directamente. CPU ignorado.`, "success");
+
+                await new Promise(r => setTimeout(r, 800));
+            }
+
+            document.getElementById('w-dma-req').style.animation = "none";
+            document.getElementById('w-dma-req').style.filter = "none";
+            els.dmaStatusTxt.innerText = "Inactivo";
+            els.dmaStatusTxt.className = "font-bold text-sm text-slate-500 mb-2";
+            els.dmaMasterFlag.innerText = "NO";
+            els.dmaMasterFlag.className = "font-bold text-red-500";
+
+            // DMA Sends INT to CPU to say "Finished"
+            document.getElementById('w-irq').style.stroke = "#a855f7";
+            document.getElementById('w-irq').style.filter = "drop-shadow(0 0 5px #a855f7)";
+            document.getElementById('w-irq').style.strokeDasharray = "10 10";
+            document.getElementById('w-irq').style.animation = "dash-fwd 0.5s linear infinite";
+            
+            addLog("Transferencia DMA completada. Notificando al CPU.", "warning");
+            addLog("NOTA: CPU no tuvo sobrecarga (Overhead) moviendo datos.", "success");
+
+            if(!simState.missions.dma) {
+                simState.missions.dma = true;
+                els.missionDma.classList.replace('bg-amber-50', 'bg-emerald-100');
+                els.missionDma.classList.replace('border-amber-200', 'border-emerald-300');
+                els.missionDma.classList.replace('text-amber-800', 'text-emerald-800');
+                els.missionDma.querySelector('div').innerText = '✓';
+                checkMissions();
+            }
+            toggleButtons(false);
+            setWire('w-sys-bus', 'wire-idle'); setWire('w-io-bus', 'wire-idle'); setWire('w-ram-bus', 'wire-idle'); setWire('w-dma-bus', 'wire-idle');
+            
+            setTimeout(() => {
+                document.getElementById('w-irq').style.animation = "none";
+                document.getElementById('w-irq').style.filter = "none";
+            }, 1000);
+        }
+
+        els.btnPoll.addEventListener('click', runPolling);
+        els.btnInt.addEventListener('click', runInterrupts);
+        els.btnDma.addEventListener('click', runDMA);
+
+        function checkMissions() {
+            if(simState.missions.poll && simState.missions.int && simState.missions.dma) {
+                els.btnNext.classList.add('animate-bounce');
+                els.btnNext.classList.replace('from-slate-700', 'from-emerald-600');
+                els.btnNext.classList.replace('to-slate-900', 'to-teal-800');
+            }
+        }
+
+        // --- AUTENTICACIÓN ---
+        els.btnEnter.addEventListener('click', () => {
+            const name = els.inputName.value.trim();
+            if (name === "") { els.nameError.classList.remove('hidden'); } 
+            else {
+                simState.studentName = name; simState.startTime = new Date();
+                els.nameError.classList.add('hidden');
+                els.welcomeScreen.classList.add('opacity-0', 'pointer-events-none');
+                
+                setTimeout(() => {
+                    els.welcomeScreen.classList.add('hidden');
+                    drawWires(); 
+                }, 500);
+                
+                els.displayName.innerText = simState.studentName;
+                els.badge.classList.remove('hidden'); els.badge.classList.add('flex');
+            }
+        });
+
+        // --- TRANSICIÓN A QUIZ ---
+        els.btnNext.addEventListener('click', () => {
+            if(!simState.missions.poll || !simState.missions.int || !simState.missions.dma) {
+                alert("Completa primero las 3 misiones prácticas en el simulador para habilitar la evaluación.");
+                return;
+            }
+            els.simView.classList.add('hidden');
+            els.quizView.classList.remove('hidden'); els.quizView.classList.add('flex');
+            els.btnNext.classList.add('hidden'); 
+            initDragAndDrop();
+        });
+
+        // --- LÓGICA DRAG & DROP OFFLINE CON LÍMITE DE ERRORES ---
+        function initDragAndDrop() {
+            if(els.dragContainer.children.length > 0) return; 
+
+            els.dragContainer.innerHTML = '';
+            els.dropContainer.innerHTML = '';
+            matchedCount = 0;
+            simState.score = 0;
+            simState.errors = 0;
+            els.scoreDisplay.innerText = `0 / 10`;
+            els.errorDisplay.innerText = `0 / 5`;
+
+            const terms = [...matchData].sort(() => Math.random() - 0.5);
+            const defs = [...matchData].sort(() => Math.random() - 0.5);
+
+            terms.forEach(item => {
+                const el = document.createElement('div');
+                el.className = 'draggable-item bg-slate-700 hover:bg-slate-600 text-white font-bold px-4 py-3 rounded-xl shadow-md border-2 border-slate-800 text-center text-sm transition-colors cursor-grab';
+                el.draggable = true;
+                el.id = `drag-${item.id}`;
+                el.dataset.id = item.id;
+                el.innerText = item.term;
+                
+                el.addEventListener('dragstart', dragStart);
+                el.addEventListener('dragend', dragEnd);
+                els.dragContainer.appendChild(el);
+            });
+
+            defs.forEach(item => {
+                const el = document.createElement('div');
+                el.className = 'drop-zone bg-slate-50 rounded-xl p-3 flex flex-col justify-center shadow-inner relative overflow-hidden text-sm';
+                el.dataset.match = item.id;
+                
+                const desc = document.createElement('p');
+                desc.className = 'text-gray-700 pointer-events-none font-medium';
+                desc.innerText = item.desc;
+                
+                el.appendChild(desc);
+                
+                el.addEventListener('dragover', dragOver);
+                el.addEventListener('dragleave', dragLeave);
+                el.addEventListener('drop', drop);
+                els.dropContainer.appendChild(el);
+            });
+        }
+
+        let draggedElement = null;
+        function dragStart(e) { draggedElement = e.target; e.target.classList.add('dragging'); e.dataTransfer.setData('text/plain', e.target.dataset.id); }
+        function dragEnd(e) { e.target.classList.remove('dragging'); }
+        function dragOver(e) { e.preventDefault(); if(!this.classList.contains('matched')) this.classList.add('drag-over'); }
+        function dragLeave(e) { this.classList.remove('drag-over'); }
+
+        function drop(e) {
+            e.preventDefault();
+            this.classList.remove('drag-over');
+            if(this.classList.contains('matched')) return; 
+
+            const draggedId = e.dataTransfer.getData('text/plain');
+            const targetMatch = this.dataset.match;
+
+            if (draggedId === targetMatch) {
+                this.classList.add('matched');
+                this.appendChild(draggedElement);
+                draggedElement.draggable = false; 
+                draggedElement.classList.replace('bg-slate-700', 'bg-emerald-600');
+                draggedElement.classList.replace('hover:bg-slate-600', 'hover:bg-emerald-500');
+                draggedElement.classList.replace('border-slate-800', 'border-emerald-700');
+                draggedElement.classList.replace('cursor-grab', 'cursor-default');
+                draggedElement.classList.remove('shadow-md');
+                
+                matchedCount++;
+                simState.score = matchedCount;
+                els.scoreDisplay.innerText = `${matchedCount} / ${matchData.length}`;
+
+                if (matchedCount === matchData.length) {
+                    endQuiz(true); 
+                }
+            } else {
+                this.classList.add('shake-error');
+                setTimeout(() => this.classList.remove('shake-error'), 400);
+
+                simState.errors++;
+                els.errorDisplay.innerText = `${simState.errors} / 5`;
+
+                if (simState.errors >= 5) {
+                    endQuiz(false); 
+                }
+            }
+        }
+
+        function endQuiz(isVictory) {
+            document.querySelectorAll('.draggable-item').forEach(el => {
+                el.draggable = false;
+                el.classList.remove('cursor-grab', 'hover:bg-slate-600');
+                el.classList.add('cursor-default');
+            });
+
+            const title = isVictory ? '¡Asimilación Perfecta!' : '¡Límite de Errores Alcanzado!';
+            const subtitle = isVictory
+                ? 'Has dominado la arquitectura avanzada de E/S y el funcionamiento del DMA.'
+                : 'Se ha terminado el examen. Puedes descargar el certificado con tu puntuación actual.';
+            const bgClass = isVictory ? 'bg-emerald-50' : 'bg-red-50';
+            const borderClass = isVictory ? 'border-emerald-200' : 'border-red-200';
+            const textClass = isVictory ? 'text-emerald-800' : 'text-red-800';
+            const btnClass = isVictory ? 'from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600' : 'from-red-600 to-rose-700 hover:from-red-500 hover:to-rose-600';
+
+            els.quizVictory.className = `hidden flex-col items-center justify-center mt-6 p-6 rounded-xl border-2 ${bgClass} ${borderClass} shadow-inner w-full`;
+            els.quizVictory.innerHTML = `
+                <h3 class="text-2xl font-bold ${textClass} mb-2">${title}</h3>
+                <p class="${isVictory ? 'text-emerald-700' : 'text-red-700'} mb-6 text-center">${subtitle}</p>
+                <button type="button" id="btnDownloadCert" class="px-8 py-4 bg-gradient-to-r ${btnClass} text-white text-lg font-bold shadow-lg transition-all duration-300 rounded-xl flex items-center gap-3 hover:-translate-y-1">
+                    Descargar Certificado PDF
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                </button>
+            `;
+
+            els.quizPlayground.classList.add('hidden');
+            setTimeout(() => els.quizVictory.classList.remove('hidden'), 500);
+            els.quizVictory.classList.add('flex');
+
+            document.getElementById('btnDownloadCert').addEventListener('click', downloadPDF);
+        }
+
+        // --- TUTOR LOCAL OFFLINE ---
+        els.openChatBtn.addEventListener('click', () => {
+            els.chatWindow.classList.remove('hidden'); els.chatWindow.classList.add('flex');
+            setTimeout(() => els.chatWindow.classList.add('ai-chat-enter-active'), 10);
+            els.openChatBtn.classList.add('hidden');
+        });
+
+        els.closeChatBtn.addEventListener('click', () => {
+            els.chatWindow.classList.remove('ai-chat-enter-active');
+            setTimeout(() => { els.chatWindow.classList.add('hidden'); els.chatWindow.classList.remove('flex'); els.openChatBtn.classList.remove('hidden'); }, 300);
+        });
+
+        function addChatMessage(text, isUser) {
+            const div = document.createElement('div');
+            div.className = isUser ? "bg-slate-700 text-white p-3 rounded-lg rounded-tr-none self-end shadow-sm max-w-[85%]" : "bg-slate-200 text-slate-800 p-3 rounded-lg rounded-tl-none self-start shadow-sm border border-slate-300 max-w-[85%]";
+            div.innerText = text;
+            els.chatMessages.appendChild(div);
+            els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+        }
+
+        function getLocalTutorResponse(userInput) {
+            const q = userInput.toLowerCase();
+            if (q.includes("polling") || q.includes("sondeo")) return "En el Polling, el CPU desperdicia tiempo valioso de procesamiento (hasta el 100% de uso) solo preguntándole al disco si ya terminó. Es la técnica más ineficiente.";
+            else if (q.includes("interrupcion") || q.includes("int") || q.includes("irq")) return "Las interrupciones permiten al CPU hacer 'Trabajo Útil' mientras el disco busca el archivo. Cuando el disco termina, dispara una señal IRQ. El CPU se pausa rápido, copia el archivo y sigue trabajando.";
+            else if (q.includes("dma") || q.includes("directo")) return "El DMA es la evolución total. El CPU delega todo el trabajo de copia al Controlador DMA. Así, los datos viajan directamente del disco a la RAM sin pasar por el CPU. ¡Eficiencia máxima!";
+            else if (q.includes("robo") || q.includes("ciclos")) return "El 'Robo de Ciclos' ocurre durante el DMA. Como el CPU y el DMA comparten el mismo bus de datos, a veces el DMA le 'roba' un milisegundo de uso del bus al CPU para mandar un dato a la RAM.";
+            else return `Como tu tutor, te sugiero que pruebes los tres botones del simulador. Notarás la diferencia viendo el 'Uso del CPU' en la caja azul de la izquierda. Pregúntame sobre 'DMA' o 'Polling' si necesitas más detalles.`;
+        }
+
+        els.btnSendChat.addEventListener('click', () => {
+            const text = els.chatInput.value.trim();
+            if(!text) return;
+            addChatMessage(text, true); els.chatInput.value = '';
+            setTimeout(() => addChatMessage(getLocalTutorResponse(text), false), 500);
+        });
+        els.chatInput.addEventListener('keypress', (e) => { if(e.key === 'Enter') els.btnSendChat.click(); });
+
+        // --- DESCARGA DE CERTIFICADO PDF DEFINITIVA ---
+        function downloadPDF() {
+            const btn = document.getElementById('btnDownloadCert');
+            const originalText = btn.innerHTML;
+            btn.innerHTML = "Generando PDF...";
+
+            const endTime = new Date();
+            const timeDiff = Math.floor((endTime - simState.startTime) / 1000); 
+            const minutes = Math.floor(timeDiff / 60);
+            const seconds = timeDiff % 60;
+            
+            // LA SOLUCIÓN DEL PDF BLANCO: Se usa el método puro por string ('from(certHTML)') 
+            // que sí te funcionó la otra vez. Usando la palabra DMA en vez de emojis.
+            const certHTML = `
+                <div style="width: 1056px; height: 816px; background-color: #ffffff; padding: 40px; box-sizing: border-box; font-family: 'Times New Roman', Times, serif; color: #1e293b; position: relative; overflow: hidden; text-align: center;">
+                    <div style="border: 8px solid #0f766e; border-radius: 12px; width: 100%; height: 100%; padding: 40px; box-sizing: border-box; text-align: center; position: relative; background-color: #ffffff;">
+                        <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); opacity: 0.04; font-size: 250px; z-index: 1; font-weight: bold; font-family: Arial, sans-serif;">DMA</div>
+                        <div style="position: relative; z-index: 10;">
+                            <h1 style="color: #0f766e; font-size: 3.2em; text-transform: uppercase; margin-top: 10px; margin-bottom: 5px; letter-spacing: 2px;">Certificado de Laboratorio</h1>
+                            <h2 style="color: #475569; font-size: 1.6em; margin-bottom: 25px; font-weight: normal;">Arquitectura: Módulo E/S Avanzado</h2>
+                            <p style="font-size: 1.3em; color: #475569; margin-bottom: 5px;">Acreditación técnica otorgada a:</p>
+                            <div style="font-size: 2.6em; font-weight: bold; color: #0f172a; margin: 15px 0; border-bottom: 2px solid #14b8a6; display: inline-block; padding-bottom: 5px;">${simState.studentName}</div>
+                            <p style="font-size: 1.25em; max-width: 850px; margin: 15px auto 0; line-height: 1.5;">Por demostrar dominio avanzado en la simulación y análisis de técnicas de transferencia de Entrada/Salida. Diferenciando métricas de eficiencia entre Sondeo (Polling), manejo de Interrupciones Vectorizadas (IRQ) y Acceso Directo a Memoria (DMA).</p>
+                            
+                            <div style="text-align: left; margin: 30px auto; max-width: 700px; font-size: 1.25em; line-height: 1.6; background-color: #f0fdfa; padding: 25px 35px; border-radius: 8px; border-left: 6px solid #0d9488;">
+                                <strong style="color: #115e59; font-size: 1.1em; display: block; margin-bottom: 10px;">Validación de Competencias:</strong>
+                                • <b>Tiempo de sesión en laboratorio:</b> ${minutes} min ${seconds} seg<br>
+                                • <b>Misiones Prácticas de Laboratorio:</b> Completadas [Sondeo, INT, DMA]<br>
+                                • <b style="color: #0f766e;">Evaluación Teórica de Conceptos:</b> ${simState.score}/${matchData.length} aciertos.<br>
+                                • <b>Errores Cometidos:</b> ${simState.errors}/5.
+                            </div>
+                            
+                            <div style="margin-top: 35px; font-size: 1.1em; color: #64748b;">
+                                <div style="border-top: 2px solid #94a3b8; width: 350px; margin: 0 auto; padding-top: 15px;">
+                                    <div style="font-weight: bold; color: #1e293b; font-size: 1.2em;">Aslin Gonzalo Botello Plata</div>
+                                    <div style="font-size: 0.9em; margin-top: 5px;">Autoría y Diseño Pedagógico</div>
+                                    <div style="font-size: 0.9em; margin-top: 2px; font-weight: bold;">Universidad de La Guajira</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // Opciones usando el formateo exacto que reportaste como exitoso (sin ocultar nada en DOM)
+            const opt = {
+                margin: 0,
+                filename: `Certificado_DMA_${simState.studentName.replace(/\s+/g, '_')}.pdf`,
+                image: { type: 'jpeg', quality: 1.0 },
+                html2canvas: { scale: 2, useCORS: true, letterRendering: true, backgroundColor: '#ffffff' },
+                jsPDF: { unit: 'in', format: 'letter', orientation: 'landscape' }
+            };
+
+            // Inyectamos el string HTML directamente (que es lo que lograba dibujar el contenido antes)
+            html2pdf().set(opt).from(certHTML).save().then(() => {
+                btn.innerHTML = originalText;
+            }).catch(err => {
+                console.error("Error PDF:", err);
+                btn.innerHTML = "Error, intentar de nuevo";
+            });
+        }
+
+    </script>
+</body>
+</html>
